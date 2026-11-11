@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 window.__ModuleLoader__.load({
   id: "dsh-zh-layer",
   factory: function (require) {
@@ -15,6 +16,45 @@ window.__ModuleLoader__.load({
     var DICT_COMMANDS = {};
     var userConfig = { prompt: "", maxTitle: 20, maxOneLine: 80 };
 
+    var tokenCache = null;
+    var tokenRequest = null;
+
+    function getToken() {
+      if (tokenCache) return Promise.resolve(tokenCache);
+      if (tokenRequest) return tokenRequest;
+      tokenRequest = fetch("/api/zh-layer/token")
+        .then(function (r) {
+          return r.json();
+        })
+        .then(function (d) {
+          tokenCache = d && d.token ? d.token : null;
+          return tokenCache;
+        })
+        .catch(function () {
+          tokenRequest = null;
+          return null;
+        });
+      return tokenRequest;
+    }
+
+    function apiFetch(url, options) {
+      var opts = options || {};
+      return getToken().then(function (t) {
+        var headers = {};
+        var src = opts.headers || {};
+        Object.keys(src).forEach(function (k) {
+          headers[k] = src[k];
+        });
+        if (t) headers["x-zh-layer-token"] = t;
+        var merged = {};
+        Object.keys(opts).forEach(function (k) {
+          merged[k] = opts[k];
+        });
+        merged.headers = headers;
+        return fetch(url, merged);
+      });
+    }
+
     var memoryCaptured = new Set();
     try {
       var rawCache = localStorage.getItem(CACHE_KEY);
@@ -28,10 +68,7 @@ window.__ModuleLoader__.load({
 
     function saveCaptured() {
       try {
-        localStorage.setItem(
-          CACHE_KEY,
-          JSON.stringify(Array.from(memoryCaptured)),
-        );
+        localStorage.setItem(CACHE_KEY, JSON.stringify(Array.from(memoryCaptured)));
         console.log("[zh-layer] 已更新缓存:", Array.from(memoryCaptured));
       } catch (e) {
         console.warn("[zh-layer] 捕获到异常:", e?.message || e);
@@ -44,11 +81,11 @@ window.__ModuleLoader__.load({
     function setMode(m) {
       localStorage.setItem(NS + ":mode", m);
       window.dispatchEvent(new Event("zh-layer-change"));
-      fetch("/api/zh-layer/mode", {
+      apiFetch("/api/zh-layer/mode", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode: m }),
-      }).catch(() => {});
+      }).catch(function () {});
     }
 
     function ModeSettingsSection() {
@@ -66,7 +103,7 @@ window.__ModuleLoader__.load({
         }
         window.addEventListener("zh-layer-change", onChange);
 
-        fetch("/api/zh-layer/config")
+        apiFetch("/api/zh-layer/config")
           .then(function (r) {
             return r.text();
           })
@@ -81,8 +118,9 @@ window.__ModuleLoader__.load({
             console.warn("[zh-layer] 捕获到异常:", e?.message || e);
           });
 
-        setTimeout(scanPending, 500);
+        var scanTimer = setTimeout(scanPending, 500);
         return function () {
+          clearTimeout(scanTimer);
           window.removeEventListener("zh-layer-change", onChange);
         };
       }, []);
@@ -106,19 +144,16 @@ window.__ModuleLoader__.load({
         memoryCaptured.forEach(function (name) {
           if (!DICT_COMMANDS[name]) seen.add(name);
         });
-        document
-          .querySelectorAll('[class*="itemName"]')
-          .forEach(function (span) {
-            var raw = span.getAttribute(ORIG) || span.textContent.trim();
-            var match = raw.match(/^\/?([a-zA-Z0-9_-]{2,30})$/);
-            if (match) {
-              var name = match[1];
-              if (!DICT_COMMANDS[name] && !/[\u4e00-\u9fa5]/.test(name))
-                seen.add(name);
-            }
-          });
+        document.querySelectorAll('[class*="itemName"]').forEach(function (span) {
+          var raw = span.getAttribute(ORIG) || span.textContent.trim();
+          var match = raw.match(/^\/?([a-zA-Z0-9_-]{2,30})$/);
+          if (match) {
+            var name = match[1];
+            if (!DICT_COMMANDS[name] && !/[\u4e00-\u9fa5]/.test(name)) seen.add(name);
+          }
+        });
 
-        fetch("/api/zh-layer/pending-count")
+        apiFetch("/api/zh-layer/pending-count")
           .then(function (r) {
             return r.text();
           })
@@ -137,7 +172,7 @@ window.__ModuleLoader__.load({
       }
 
       function saveConfig() {
-        fetch("/api/zh-layer/config", {
+        apiFetch("/api/zh-layer/config", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ prompt: prompt }),
@@ -175,7 +210,7 @@ window.__ModuleLoader__.load({
           return { type: "skill", name: n };
         });
 
-        fetch("/api/zh-layer/translate-batch", {
+        apiFetch("/api/zh-layer/translate-batch", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ items: items }),
@@ -194,7 +229,7 @@ window.__ModuleLoader__.load({
                       ? "当前没有需要翻译的内容，已全部汉化。"
                       : "翻译已完成，本次共翻译 " + data.added + " 项。",
                 });
-                fetch("/api/zh-layer/dict")
+                apiFetch("/api/zh-layer/dict")
                   .then(function (r) {
                     return r.text();
                   })
@@ -216,7 +251,7 @@ window.__ModuleLoader__.load({
               setToast({ type: "error", text: "翻译请求异常" });
             }
           })
-          .catch(function (e) {
+          .catch(function () {
             setToast({ type: "error", text: "网络请求失败" });
           })
           .finally(function () {
@@ -236,9 +271,7 @@ window.__ModuleLoader__.load({
           padding: "16px",
           borderRadius: "10px",
           cursor: "pointer",
-          border: active
-            ? "2px solid #435092"
-            : "1px solid rgba(127,127,127,0.3)",
+          border: active ? "2px solid #435092" : "1px solid rgba(127,127,127,0.3)",
           background: active ? "rgba(77,107,254,0.05)" : "transparent",
           transition: "all 0.2s ease",
           boxShadow: active ? "0 4px 12px rgba(77,107,254,0.1)" : "none",
@@ -315,11 +348,7 @@ window.__ModuleLoader__.load({
           h(
             "div",
             null,
-            h(
-              "div",
-              { style: { fontSize: "14px", fontWeight: 600 } },
-              "智能翻译",
-            ),
+            h("div", { style: { fontSize: "14px", fontWeight: 600 } }, "智能翻译"),
             h(
               "div",
               {
@@ -366,9 +395,7 @@ window.__ModuleLoader__.load({
                 fontWeight: 600,
                 transition: "all 0.2s",
                 transform: "translateY(0)",
-                boxShadow: loading
-                  ? "none"
-                  : "0 4px 10px rgba(77,107,254,0.25)",
+                boxShadow: loading ? "none" : "0 4px 10px rgba(77,107,254,0.25)",
               },
               onMouseEnter: function (e) {
                 if (!loading) {
@@ -462,7 +489,7 @@ window.__ModuleLoader__.load({
               "button",
               {
                 onClick: function () {
-                  fetch("/api/zh-layer/open-dir", { method: "POST" });
+                  apiFetch("/api/zh-layer/open-dir", { method: "POST" }).catch(function () {});
                 },
                 style: {
                   padding: "8px 16px",
@@ -522,12 +549,10 @@ window.__ModuleLoader__.load({
             pSpan.removeAttribute(ORIG);
           }
         });
-        document
-          .querySelectorAll("[data-dsh-desc-orig]")
-          .forEach(function (el) {
-            el.textContent = el.getAttribute("data-dsh-desc-orig");
-            el.removeAttribute("data-dsh-desc-orig");
-          });
+        document.querySelectorAll("[data-dsh-desc-orig]").forEach(function (el) {
+          el.textContent = el.getAttribute("data-dsh-desc-orig");
+          el.removeAttribute("data-dsh-desc-orig");
+        });
         return;
       }
 
@@ -538,9 +563,9 @@ window.__ModuleLoader__.load({
 
         var match = raw.match(/^\/?([a-zA-Z0-9_-]{2,30})$/);
         if (match) {
-          var cmdName = match[1];
-          if (!memoryCaptured.has(cmdName)) {
-            memoryCaptured.add(cmdName);
+          var cmdName0 = match[1];
+          if (!memoryCaptured.has(cmdName0)) {
+            memoryCaptured.add(cmdName0);
             capturedChanged = true;
           }
         }
@@ -584,8 +609,7 @@ window.__ModuleLoader__.load({
         span.appendChild(wrap);
 
         var container =
-          span.closest('[class*="itemWrapper"], [class*="menuItem"], li') ||
-          span.parentElement;
+          span.closest('[class*="itemWrapper"], [class*="menuItem"], li') || span.parentElement;
         var descEl = container
           ? container.querySelector(
               '[class*="itemDescription"], [class*="itemAlias"], [class*="description"]',
@@ -603,18 +627,28 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      var style = document.createElement("style");
-      style.textContent =
-        "@keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }";
-      document.head.appendChild(style);
-      fetch("/api/zh-layer/mode", {
+      ctx.effect(
+        function () {
+          var style = document.createElement("style");
+          style.textContent =
+            "@keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }";
+          document.head.appendChild(style);
+          return function () {
+            style.remove();
+          };
+        },
+        "zh-layer: style",
+      );
+
+      apiFetch("/api/zh-layer/mode", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode: getMode() }),
       }).catch(function (e) {
         console.warn("[zh-layer] 初始化模式同步失败:", e?.message || e);
       });
-      fetch("/api/zh-layer/dict")
+
+      apiFetch("/api/zh-layer/dict")
         .then(function (r) {
           return r.text();
         })
@@ -629,7 +663,7 @@ window.__ModuleLoader__.load({
           console.warn("[zh-layer] 捕获到异常:", e?.message || e);
         });
 
-      fetch("/api/zh-layer/config")
+      apiFetch("/api/zh-layer/config")
         .then(function (r) {
           return r.text();
         })
@@ -670,17 +704,20 @@ window.__ModuleLoader__.load({
         });
       });
 
-      ctx.effect(function () {
-        observer.observe(document.body, {
-          childList: true,
-          subtree: true,
-          characterData: true,
-        });
-        runPass();
-        return function () {
-          observer.disconnect();
-        };
-      }, "zh-layer: observer");
+      ctx.effect(
+        function () {
+          observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+          });
+          runPass();
+          return function () {
+            observer.disconnect();
+          };
+        },
+        "zh-layer: observer",
+      );
     }
 
     module.exports = {

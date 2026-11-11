@@ -1,6 +1,6 @@
 {
   "name": "dsh-zh-layer",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": false,
   "type": "module",
   "description": "DSH 的双语覆盖层：为插件、命令与 Skill 叠加中文名和功能说明，三种显示模式，英文原版一键开关。DSH Bilingual layer: Add Chinese names and descriptions for plugins, commands and Skills, with three display modes and one-click toggle to revert to the original English view.",
@@ -42,6 +42,9 @@
    "DEVELOPMENT.md",
    "images"
 ],
+  "engines": {
+    "dsh": ">=0.2.0-rc.1"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
